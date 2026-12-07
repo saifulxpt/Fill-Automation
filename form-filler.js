@@ -2,6 +2,46 @@ async function fillForm(vals, timing = {}) {
   const responseTimeoutMs = timing.responseTimeoutMs || 25000;
   const settleMs = timing.settleMs || 400;
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const dismissPromoModal = async () => {
+    if (typeof document === 'undefined') return;
+    const modals = Array.from(document.querySelectorAll?.('[role="dialog"], [aria-modal="true"], div') || [])
+      .filter((el) => el.offsetParent !== null && /membership\s*benefits/i.test(el.textContent || '') && /continue\s*to\s*sign\s*up|do\s*not\s*show\s*again/i.test(el.textContent || ''));
+    const modal = modals.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length)[0];
+    if (!modal) return;
+    const btns = Array.from(modal.querySelectorAll?.('button, [role="button"], a') || []).filter((el) => el.offsetParent !== null);
+    const closeBtn = btns.find((el) => /close|닫기/i.test((el.getAttribute?.('aria-label') || '') + ' ' + (el.className || '') + ' ' + (el.textContent || '')))
+      || btns.find((el) => /^[×✕x]?$/i.test((el.textContent || '').trim()) && !/continue|do\s*not\s*show/i.test(el.getAttribute?.('aria-label') || ''))
+      || btns.find((el) => /continue\s*to\s*sign\s*up/i.test((el.textContent || '').trim()));
+    if (closeBtn) { closeBtn.click(); await pause(250); }
+  };
+  if (typeof document !== 'undefined') {
+    await dismissPromoModal();
+    const cookieBtn = Array.from(document.querySelectorAll?.('button, a, [role="button"]') || [])
+      .find((el) => /^full\s*agreement$/i.test((el.textContent || '').trim()) && el.offsetParent !== null);
+    if (cookieBtn) { cookieBtn.click(); await pause(300); }
+    const rewardsBtn = Array.from(document.querySelectorAll?.('button, a, [role="button"]') || [])
+      .find((el) => /sign\s*up\s*for\s*lotte\s*hotel\s*rewards/i.test((el.textContent || '').trim()) && el.offsetParent !== null);
+    if (rewardsBtn) { rewardsBtn.click(); await pause(1200); }
+    for (let w = 0; w < 10; w++) {
+      const consentBtn = Array.from(document.querySelectorAll?.('button, a, [role="button"]') || [])
+        .find((el) => /^i\s*consent$/i.test((el.textContent || '').trim()) && el.offsetParent !== null);
+      if (consentBtn) {
+        const agreeLabel = Array.from(document.querySelectorAll?.('label, span, p, div') || [])
+          .filter((el) => /full\s*agreement\s*\(including\s*optional\s*items\)/i.test((el.textContent || '').trim()) && el.offsetParent !== null)
+          .pop();
+        const visibleBoxes = Array.from(document.querySelectorAll?.('input[type="checkbox"]') || []).filter((el) => el.offsetParent !== null);
+        const agreeBox = agreeLabel?.closest?.('label')?.querySelector?.('input[type="checkbox"]') || agreeLabel?.parentElement?.querySelector?.('input[type="checkbox"]') || visibleBoxes[0];
+        if (agreeBox && !agreeBox.checked) { agreeBox.click(); await pause(300); }
+        if ((!agreeBox || !agreeBox.checked) && agreeLabel) { agreeLabel.click(); await pause(300); }
+        consentBtn.click();
+        await pause(1200);
+        break;
+      }
+      if (!rewardsBtn) break;
+      await pause(400);
+    }
+    await dismissPromoModal();
+  }
   const checkHistory = [];
   const fieldRole = (el) => {
     const linked = el.id ? document.querySelector('label[for="' + CSS.escape(el.id) + '"]') : null;
@@ -109,7 +149,9 @@ async function fillForm(vals, timing = {}) {
               return ov === t || ot === t || ov === tNoZero || ot === tNoZero;
             });
             if (opt) {
-              sel.value = opt.value;
+              const setter = typeof HTMLSelectElement !== "undefined" ? Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set : null;
+              if (setter) setter.call(sel, opt.value);
+              else sel.value = opt.value;
               triggerEvents(sel);
               filled++;
               return true;
@@ -136,34 +178,63 @@ async function fillForm(vals, timing = {}) {
 
         // Generic support for custom/ARIA dropdowns (e.g. YYYY / MM / DD)
         const [yyyy, mm, dd] = (vals.birthDate || "").split("-");
+        const isShown = (el) => !!el && (el.offsetParent !== null || (typeof el.getClientRects === "function" && el.getClientRects().length > 0 && typeof getComputedStyle === "function" && getComputedStyle(el).visibility !== "hidden"));
+        const findFieldContainer = (control) => {
+          for (let p = control?.parentElement, depth = 0; p && p !== document.body && depth < 4; p = p.parentElement, depth++) {
+            const birthSelects = Array.from(p.querySelectorAll?.('select[id^="birth"]') || []);
+            if (birthSelects.length > 1) break;
+            if (p.querySelector?.('button, [role="combobox"], [aria-haspopup]')) return p;
+          }
+          return null;
+        };
+        const findDropdownOption = (value, { container, trigger, beforeSet, digitsPattern }) => {
+          const t = String(value).toLowerCase();
+          const tNoZero = String(Number(value));
+          const isMatch = (el) => {
+            if (!el || el === trigger || !isShown(el)) return false;
+            if (trigger && typeof el.contains === "function" && el.contains(trigger)) return false;
+            const txt = (el.textContent || "").trim().toLowerCase();
+            if (digitsPattern && !digitsPattern.test(txt)) return false;
+            return txt === t || txt === tNoZero;
+          };
+          const optionSelectors = '[role="option"], [role="listbox"] li, [role="listbox"] button, ul li button, ul li';
+          const scoped = container ? Array.from(container.querySelectorAll?.(optionSelectors) || []).filter(isMatch) : [];
+          if (scoped.length) return scoped.find((el) => !beforeSet?.has(el)) || scoped[0];
+          const globalOpts = Array.from(document.querySelectorAll(optionSelectors)).filter(isMatch);
+          const newlyVisible = globalOpts.filter((el) => !beforeSet?.has(el));
+          if (newlyVisible.length) return newlyVisible[0];
+          if (globalOpts.length) return globalOpts[0];
+          const fallback = Array.from(document.querySelectorAll('li, [role="option"], button, div, span')).filter((el) =>
+            isMatch(el) && !beforeSet?.has(el) && (el.children.length === 0 || el.getAttribute?.("role") === "option")
+          );
+          return fallback[0] || null;
+        };
         const customTargets = [
-          { label: "yyyy", value: yyyy },
-          { label: "mm", value: mm },
-          { label: "dd", value: dd }
+          { label: "yyyy", value: yyyy, id: "birthYear", digitsPattern: /^\d{4}$/ },
+          { label: "mm", value: mm, id: "birthMonth", digitsPattern: /^\d{1,2}$/ },
+          { label: "dd", value: dd, id: "birthDay", digitsPattern: /^\d{1,2}$/ }
         ];
 
         for (const item of customTargets) {
           if (!item.value) continue;
-          const trigger = Array.from(
-            document.querySelectorAll('[role="combobox"], [aria-haspopup="listbox"], button')
-          ).find((el) => el.textContent.trim().toLowerCase() === item.label);
+          const control = document.getElementById?.(item.id);
+          const container = findFieldContainer(control);
+          const trigger = (container && Array.from(container.querySelectorAll('button, [role="combobox"], [aria-haspopup="listbox"]')).find((el) => isShown(el) && el.textContent.trim().toLowerCase() === item.label))
+            || Array.from(document.querySelectorAll('[role="combobox"], [aria-haspopup="listbox"], button')).find((el) => isShown(el) && el.textContent.trim().toLowerCase() === item.label);
           if (!trigger) continue;
 
+          const beforeSet = new Set(Array.from(document.querySelectorAll('[role="option"], [role="listbox"] li, [role="listbox"] button, ul li button, ul li, button, div, span')).filter(isShown));
           trigger.click();
-          await new Promise((r) => setTimeout(r, 120));
+          await pause(200);
 
-          const t = item.value.toLowerCase();
-          const tNoZero = String(Number(item.value));
-          const opt = Array.from(document.querySelectorAll('[role="option"], [role="listbox"] li, [role="listbox"] button')).find(
-            (o) => {
-              const txt = o.textContent.trim().toLowerCase();
-              return txt === t || txt === tNoZero;
-            }
-          );
+          const opt = findDropdownOption(item.value, { container, trigger, beforeSet, digitsPattern: item.digitsPattern });
           if (opt) {
             opt.click();
             filled++;
-            await new Promise((r) => setTimeout(r, 60));
+            await pause(250);
+          } else {
+            trigger.click();
+            await pause(100);
           }
         }
 
@@ -332,7 +403,11 @@ async function fillForm(vals, timing = {}) {
         }
         const profileWarnings = [];
         if (vals.birthDate) {
-          for (const [id, expected] of [['birthYear', yyyy], ['birthMonth', mm], ['birthDay', dd]]) {
+          for (const [id, expected, placeholder, digitsPattern] of [
+            ['birthYear', yyyy, 'yyyy', /^\d{4}$/],
+            ['birthMonth', mm, 'mm', /^\d{1,2}$/],
+            ['birthDay', dd, 'dd', /^\d{1,2}$/]
+          ]) {
             const matches = control => {
               if (!control) return true;
               const chosen = control.options?.[control.selectedIndex];
@@ -345,11 +420,25 @@ async function fillForm(vals, timing = {}) {
               if (!control || matches(control)) break;
               const options = Array.from(control.options || []);
               const option = options.find(o => o.value && /^\d+$/.test(o.textContent.trim()) && Number(o.textContent.trim()) === Number(expected)) || options.find(o => o.value && Number(o.value) === Number(expected));
-              if (!option || control.disabled) break;
+              if (!option || control.disabled) { await pause(300); continue; }
               const setter = typeof HTMLSelectElement !== 'undefined' ? Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set : null;
               if (setter) setter.call(control, option.value); else control.value = option.value;
               triggerEvents(control);
-              await pause(300);
+              await pause(350);
+              const latest = document.getElementById?.(id);
+              if (!matches(latest)) {
+                const container = findFieldContainer(latest || control);
+                const trigger = (container && Array.from(container.querySelectorAll('button, [role="combobox"], [aria-haspopup]')).find(isShown))
+                  || Array.from(document.querySelectorAll('button, [role="combobox"], [aria-haspopup]')).find(el => isShown(el) && (el.textContent || '').trim().toLowerCase() === placeholder);
+                if (trigger) {
+                  const beforeSet = new Set(Array.from(document.querySelectorAll('[role="option"], [role="listbox"] li, [role="listbox"] button, ul li button, ul li, button, div, span')).filter(isShown));
+                  trigger.click();
+                  await pause(250);
+                  const targetOpt = findDropdownOption(expected, { container, trigger, beforeSet, digitsPattern });
+                  if (targetOpt) { targetOpt.click(); await pause(300); }
+                  else { trigger.click(); await pause(150); }
+                }
+              }
             }
             if (!matches(document.getElementById?.(id))) profileWarnings.push(id + ' needs manual selection');
           }

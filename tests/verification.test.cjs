@@ -119,3 +119,24 @@ test('code entry waits for LOTTE field to become enabled',async()=>{
  const result=await verifyForm('Email has been verified','mine@1sec.email',false,250);
  assert.equal(result.result.status,'verified');assert.equal(result.clicks,1);
 });
+
+test('Step 4 falls back to DOM code fill when another extension blocks debugger.attach', async () => {
+  const calls = [];
+  const env = {
+    importScripts() {}, setTimeout: (callback) => { callback(); }, AbortSignal,
+    applyVerificationCode() {}, extractVerificationCode: context.extractVerificationCode,
+    chrome: {
+      runtime: { onMessage: { addListener() {} } },
+      tabs: { query: async () => [{ id: 1 }] },
+      debugger: { attach: async () => { throw new Error('Cannot access a chrome-extension:// URL of different extension'); } },
+      scripting: { executeScript: async (request) => { calls.push(request); return [{ result: request.args[0] ? { status: 'verified' } : { email: 'mine@1sec.email' } }]; } }
+    }
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8'), env);
+  env.readInbox = async () => [{ id: 'new', text: 'Verification code: 654321' }];
+  const result = await env.verifyEmail(1, 'mine@1sec.email', async () => {});
+  assert.match(result, /successful/);
+  const lastCall = calls.at(-1);
+  assert.equal(lastCall.world, 'MAIN');
+  assert.deepEqual(Array.from(lastCall.args), ['654321', 'mine@1sec.email']);
+});

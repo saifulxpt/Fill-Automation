@@ -11,17 +11,32 @@ test('locates checkbox center without clicking JavaScript',()=>{
  vm.runInNewContext(source,env);
  const point=env.locateRobotButton();assert.equal(point.x,24);assert.equal(point.y,34);assert.equal(clicks,0);
 });
-test('challenge goes directly to Buster without clicking checkbox again',async()=>{
+// The anchor frame getAllFrames reports; its status call confirms the checkbox is now checked.
+const ANCHOR_FRAME={url:'https://www.google.com/recaptcha/api2/anchor?k=test',frameId:2};
+function routeExecuteScript(opts,onBframe){
+ const fn=opts.func,str=typeof fn==='function'?fn.toString():'';
+ if(fn.name==='locateBusterFrame') return [{result:onBframe()}];
+ if(/recaptcha-anchor/.test(str)) return [{result:true}];              // checkbox cleared / now checked
+ if(/sign/i.test(str)&&/complete/i.test(str)) return [{result:true}];  // "Sign up complete" was clicked
+ return [{result:null}];
+}
+test('challenge present: goes straight to Buster (no checkbox click), then auto-clicks Sign up complete',async()=>{
  let robot=0,buster=0;
- const env={locateBusterFrame(){},chrome:{scripting:{executeScript:async()=>[{result:{url:'challenge'}}]}},tryWidgetMouseClick:async()=>{robot++;},tryBusterClick:async()=>{buster++;return 'Sent one browser mouse click to Buster';}};
+ const env={locateBusterFrame(){},chrome:{
+  scripting:{executeScript:async(opts)=>routeExecuteScript(opts,()=>({url:'challenge'}))},
+  webNavigation:{getAllFrames:async()=>[ANCHOR_FRAME]}
+ },tryWidgetMouseClick:async()=>{robot++;return 'Sent one browser mouse click to the robot checkbox.';},tryBusterClick:async()=>{buster++;return 'Sent one browser mouse click to Buster';}};
  vm.runInNewContext(source,env);
- assert.match(await env.tryRobotCheckbox(1),/Buster/);assert.equal(robot,0);assert.equal(buster,1);
+ assert.match(await env.tryRobotCheckbox(1),/Sign up complete/);assert.equal(robot,0);assert.equal(buster,1);
 });
-test('checkbox click waits for challenge before triggering Buster',async()=>{
- let calls=0,robot=0,buster=0;
- const env={locateBusterFrame(){},chrome:{scripting:{executeScript:async()=>[{result:++calls===1?null:{url:'challenge'}}]}},tryWidgetMouseClick:async()=>{robot++;return 'Sent one browser mouse click to the robot checkbox.';},tryBusterClick:async()=>{buster++;return 'Sent one browser mouse click to Buster';}};
+test('no challenge yet: clicks the checkbox, waits for the challenge, then Buster and Sign up complete',async()=>{
+ let bframe=0,robot=0,buster=0;
+ const env={locateBusterFrame(){},chrome:{
+  scripting:{executeScript:async(opts)=>routeExecuteScript(opts,()=>(++bframe===1?null:{url:'challenge'}))},
+  webNavigation:{getAllFrames:async()=>[ANCHOR_FRAME]}
+ },tryWidgetMouseClick:async()=>{robot++;return 'Sent one browser mouse click to the robot checkbox.';},tryBusterClick:async()=>{buster++;return 'Sent one browser mouse click to Buster';}};
  vm.runInNewContext(source,env);
- assert.match(await env.tryRobotCheckbox(1),/Buster/);assert.equal(robot,1);assert.equal(buster,1);
+ assert.match(await env.tryRobotCheckbox(1),/Sign up complete/);assert.equal(robot,1);assert.equal(buster,1);
 });
 test('failed mouse click stops without trying Buster',async()=>{
  let buster=0;

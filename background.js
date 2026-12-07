@@ -1,7 +1,74 @@
 importScripts('diagnostics.js', 'rules.js', 'form-filler.js', 'temp-mail.js', 'verification.js', 'captcha.js', 'buster.js');
 
 const runningTabs = new Set();
+const pendingSignInTabs = new Set();
 let mailBusy = false;
+
+async function clickSignInOnTab(tabId) {
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId },
+    world: 'MAIN',
+    func: () => {
+      const visible = (el) => !!el && el.offsetParent !== null && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+      const links = Array.from(document.querySelectorAll('button, a, [role="button"]'));
+      const stillOnForm = /\/member-information(?:[/?#]|$)/i.test(location.pathname) ||
+        links.some((el) => /^\s*sign\s*up\s*complete\s*$/i.test((el.textContent || '').trim()) && visible(el));
+      if (stillOnForm) return 'waiting';
+      const signInBtn = links.find((el) => /^sign\s*in$/i.test((el.textContent || '').trim()) && visible(el) && !el.closest('header, nav'));
+      if (signInBtn) {
+        signInBtn.scrollIntoView({ block: 'center', behavior: 'instant' });
+        signInBtn.click();
+        return 'clicked-signin';
+      }
+      const signOutEl = links.find((el) => /^sign\s*out$/i.test((el.textContent || '').trim()) && visible(el));
+      return signOutEl ? 'signed-in' : 'other';
+    }
+  });
+  return res?.result;
+}
+
+function watchAndClickSignIn(tabId) {
+  if (pendingSignInTabs.has(tabId)) return;
+  pendingSignInTabs.add(tabId);
+  (async () => {
+    const deadline = Date.now() + 25000;
+    try {
+      while (Date.now() < deadline && pendingSignInTabs.has(tabId)) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        if (!pendingSignInTabs.has(tabId)) break;
+        try {
+          const outcome = await clickSignInOnTab(tabId);
+          if (outcome === 'clicked-signin' || outcome === 'signed-in') {
+            pendingSignInTabs.delete(tabId);
+            const key = `fillState:${tabId}`;
+            const prev = (await chrome.storage.session.get(key))[key] || {};
+            const note = outcome === 'signed-in' ? 'Done! Signed in successfully.' : 'Done! Clicked "Sign in".';
+            await chrome.storage.session.set({ [key]: { ...prev, message: note, running: false } });
+            break;
+          }
+        } catch (_) {}
+      }
+    } finally {
+      pendingSignInTabs.delete(tabId);
+    }
+  })();
+}
+
+if (typeof chrome !== 'undefined' && chrome.tabs?.onUpdated) {
+  chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+    if (changeInfo.status !== 'complete' || !pendingSignInTabs.has(tabId)) return;
+    try {
+      const outcome = await clickSignInOnTab(tabId);
+      if (outcome === 'clicked-signin' || outcome === 'signed-in' || (outcome === 'other' && !/sign-up/i.test(tab?.url || ''))) {
+        pendingSignInTabs.delete(tabId);
+        const key = `fillState:${tabId}`;
+        const prev = (await chrome.storage.session.get(key))[key] || {};
+        const note = outcome === 'clicked-signin' ? 'Done! Clicked "Sign in".' : 'Done! Signed in successfully.';
+        await chrome.storage.session.set({ [key]: { ...prev, message: note, running: false } });
+      }
+    } catch (_) {}
+  });
+}
 
 async function readInbox(email, ownerTabId) {
   const tabs = await chrome.tabs.query({ url: 'https://1sec.email/*' });
@@ -36,8 +103,15 @@ async function verifyEmail(tabId, email, progress, ignoredIds = []) {
   }
   if (!code) throw new Error('No unambiguous code appeared in the matching inbox within 2 minutes. Check its address and incoming mail, then press Start.');
   await progress('Step 4/5: Entering code and confirming verification…', { email });
-  await typeVerificationCode(tabId, email, code);
-  const [injection] = await (typeof executeLoggedScript === 'function' ? executeLoggedScript : chrome.scripting.executeScript)({ target: { tabId }, world: 'MAIN', func: applyVerificationCode, args: [code, email, 'verify-existing'] });
+  let typedViaDebugger = false;
+  try {
+    await typeVerificationCode(tabId, email, code);
+    typedViaDebugger = true;
+  } catch (error) {
+    if (!/Cannot access a chrome-extension:\/\/ URL of different extension/i.test(error?.message || '')) throw error;
+    if (typeof debugEvent === 'function') await debugEvent(tabId, 'step4.fallback', { reason: error.message });
+  }
+  const [injection] = await (typeof executeLoggedScript === 'function' ? executeLoggedScript : chrome.scripting.executeScript)({ target: { tabId }, world: 'MAIN', func: applyVerificationCode, args: typedViaDebugger ? [code, email, 'verify-existing'] : [code, email] });
   const status = injection?.result?.status;
   if (status === 'verified') return 'Email verification successful.';
   if (status === 'failed') throw new Error('Step 4/5: Website rejected the code or it expired. CAPTCHA step was not started.');
@@ -141,6 +215,9 @@ async function runFill(request) {
     if (useTempMail) mailBusy = false;
   }
   await chrome.storage.session.set({ [stateKey]: { ...result, running: false } });
+  if (/Clicked "Sign up complete"/i.test(result.message || '')) {
+    watchAndClickSignIn(tabId);
+  }
   return result;
 }
 
@@ -202,6 +279,7 @@ async function resumeVerification(tabId) {
   } catch (error) { if (typeof debugEvent === 'function') await debugEvent(tabId, 'verification.error', {message:error.message,stack:error.stack}); result = { email, message: `Could not verify: ${error.message}` }; }
   finally { runningTabs.delete(tabId); mailBusy = false; }
   await chrome.storage.session.set({ [key]: { ...result, running: false } });
+  if (/Clicked "Sign up complete"/i.test(result?.message || '')) watchAndClickSignIn(tabId);
   return result;
 }
 
