@@ -42,7 +42,8 @@ async function verifyEmail(tabId, email, progress, ignoredIds = []) {
   if (status === 'verified') return 'Email verification successful.';
   if (status === 'failed') throw new Error('Step 4/5: Website rejected the code or it expired. CAPTCHA step was not started.');
   const retained = injection?.result?.codeRetained;
-  throw new Error(`Step 4/5: Verification success was not confirmed${retained === false ? '; the code field was cleared or changed' : ''}. Press Start to resume. CAPTCHA step was not started.`);
+  const observed = injection?.result?.observedText ? ` (Saw: "${injection.result.observedText}")` : '';
+  throw new Error(`Step 4/5: Verification success was not confirmed${retained === false ? '; the code field was cleared or changed' : ''}${observed}. Press Start to resume. CAPTCHA step was not started.`);
 }
 
 async function typeVerificationCode(tabId, email, code) {

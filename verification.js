@@ -101,38 +101,45 @@ async function applyVerificationCode(code, expectedEmail, mode) {
   if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') throw new Error('Code filled, but Verify button is missing or disabled.');
   const classify = (text) => {
     if (/invalid|incorrect|expired|failed|mismatch|오류|만료|일치하지/i.test(text)) return 'failed';
-    if (/successfully verified|verification (?:is )?(?:complete|successful|completed)|(?:email|e-mail|code|number) (?:has been |is )?verified|인증.*완료/i.test(text)) return 'verified';
+    if (/successfully verified|(?:verification|authentication) (?:has been |is )?(?:complete|successful|completed)|(?:email|e-mail|code|number) (?:has been |is )?verified|인증.*완료/i.test(text)) return 'verified';
     return null;
   };
   return new Promise((resolve) => {
     const originalAlert = window.alert;
     let finished = false;
     let timer;
+    let lastObservedText = '';
+    const wasInputDisabled = input.disabled || input.readOnly;
     const finish = (status) => {
       if (finished) return;
       finished = true;
       observer.disconnect();
       clearTimeout(timer);
       if (window.alert === captureAlert) window.alert = originalAlert;
-      resolve({ email, status, codeRetained: input.value === code, buttonClicked: true });
+      resolve({ email, status, codeRetained: input.value === code, buttonClicked: true, ...(status === 'unknown' && lastObservedText ? { observedText: lastObservedText } : {}) });
     };
     const captureAlert = (message) => {
       const status = classify(String(message));
       if (status) finish(status);
-      else { finish('unknown'); originalAlert.call(window, message); }
+      else { lastObservedText = String(message).trim().slice(0, 120); finish('unknown'); originalAlert.call(window, message); }
     };
     const observer = new MutationObserver((records) => {
       for (const record of records) {
-        const nodes = [...record.addedNodes, record.target];
+        const nodes = record.type === 'attributes' ? [record.target] : [...record.addedNodes, record.target];
         for (const node of nodes) {
           const el = node.nodeType === 1 ? node : node.parentElement;
           if (!el || !visible(el)) continue;
-          const status = classify(el.textContent || '');
+          const text = (el.textContent || '').trim();
+          const status = classify(text);
           if (status && !el.contains(input)) { finish(status); return; }
+          if (text && !el.contains(input) && text.length <= 160) lastObservedText = text;
         }
       }
+      if (!wasInputDisabled && (input.disabled || input.readOnly)) {
+        finish('verified');
+      }
     });
-    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'disabled', 'readonly'] });
     window.alert = captureAlert;
     timer = setTimeout(() => finish('unknown'), 10000);
     // Block a default form submission; this step is only email verification.
