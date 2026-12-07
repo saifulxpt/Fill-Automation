@@ -1,0 +1,363 @@
+async function fillForm(vals, timing = {}) {
+  const responseTimeoutMs = timing.responseTimeoutMs || 25000;
+  const settleMs = timing.settleMs || 400;
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const checkHistory = [];
+  const fieldRole = (el) => {
+    const linked = el.id ? document.querySelector('label[for="' + CSS.escape(el.id) + '"]') : null;
+    const label = (linked?.textContent || el.closest?.('label')?.textContent || '').replace(/[*:]/g,'').trim().toLowerCase();
+    const name = (el.name || '').toLowerCase().replace(/[-_]/g,'');
+    const id = (el.id || '').split(':').pop().toLowerCase().replace(/[-_]/g,'');
+    const placeholder = (el.placeholder || '').toLowerCase();
+    if (el.type === 'password') return 'password';
+    if (el.autocomplete === 'one-time-code' || /enter\s*code|verification\s*(?:number|code)|인증\s*(?:번호|코드)/i.test(label + ' ' + placeholder) || /^(otp|verificationcode|verifycode|authcode|certno|certinum)$/.test(name)) return 'code';
+    // A specific visible label wins over generic type/name/placeholder hints.
+    if (/^(?:id|user\s*id|username|login\s*id|member\s*id)$/.test(label)) return 'username';
+    if (/^e-?mail(?: address)?$/.test(label)) return 'email';
+    const idRoles = /^(?:userid|username|loginid|memberid|mbrid|accountid|id)$/;
+    if (el.autocomplete === 'username' || idRoles.test(id) || idRoles.test(name) || (name === 'emailid' && /email\s+or\s+id/i.test(placeholder))) return 'username';
+    if (el.type === 'email' || /^(?:email|emailaddress|emailaddr|mail)$/.test(name)) return 'email';
+    return null;
+  };
+
+      if (window.__quickFormFillerRunning) return { message: "A fill/check is already running on this page." };
+      window.__quickFormFillerRunning = true;
+      try {
+        const getHint = (el) => {
+          const label = el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null;
+          return [
+            el.name,
+            el.id,
+            el.placeholder,
+            el.autocomplete,
+            el.getAttribute("aria-label"),
+            label?.textContent,
+            el.closest("label")?.textContent
+          ]
+            .filter(Boolean)
+            .join(" ")
+            .toLowerCase();
+        };
+
+        const matchers = [
+          { key: "email", test: (el, h) => el.type === "email" || h.includes("email") || h.includes("e-mail") },
+          { key: "password", test: (el, h) => el.type === "password" || h.includes("password") },
+          { key: "phone", test: (el, h) => el.type === "tel" || /phone|mobile|tel/.test(h) },
+          { key: "firstName", test: (_el, h) => /first|fname|given/.test(h) },
+          { key: "lastName", test: (_el, h) => /last|lname|family|sur/.test(h) },
+          { key: "username", test: (_el, h) => /user|login|account.?id|or id|\b(?:member.?id|id)\b/.test(h) },
+          { key: "birthDate", test: (el, h) => el.type === "date" || /birth|dob/.test(h) },
+          { key: "country", test: (_el, h) => /country|nation/.test(h) },
+          { key: "address", test: (_el, h) => /address|street/.test(h) },
+          { key: "city", test: (_el, h) => /city|town/.test(h) },
+          { key: "zip", test: (_el, h) => /zip|postal|post.?code/.test(h) }
+        ];
+
+        let filled = 0;
+        const matchedFields = {};
+
+        const setNativeValue = (el, value) => {
+          const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+          if (setter) setter.call(el, value);
+          else el.value = value;
+        };
+
+        const triggerEvents = (el) => {
+          el.dispatchEvent(new Event("focus", { bubbles: true }));
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          el.dispatchEvent(new Event("blur", { bubbles: true }));
+        };
+
+        document.querySelectorAll("input, textarea").forEach((el) => {
+          if (el.disabled || el.readOnly || ["hidden", "submit", "button", "checkbox", "radio", "file"].includes(el.type)) {
+            return;
+          }
+          const role = fieldRole(el);
+          if (role === "code") return;
+          const hint = getHint(el);
+          for (const m of matchers) {
+            if (vals[m.key] && (role ? m.key === role : m.test(el, hint))) {
+              if (m.key === 'username' || m.key === 'email') {
+                if (matchedFields[m.key]) throw new Error('Multiple fields matched ' + m.key + '; stopped to avoid filling the wrong field.');
+                matchedFields[m.key] = el;
+              } else {
+                setNativeValue(el, vals[m.key]);
+                triggerEvents(el);
+                filled++;
+              }
+              break;
+            }
+          }
+        });
+
+        for (const originalSelect of document.querySelectorAll("select")) {
+          const sel = originalSelect.id ? document.getElementById(originalSelect.id) || originalSelect : originalSelect;
+          if (sel.disabled) continue;
+          const hint = getHint(sel);
+          const firstOpt = sel.options[0]?.textContent?.trim().toLowerCase() || "";
+          const [yyyy, mm, dd] = (vals.birthDate || "").split("-");
+
+          const selectMatch = (target) => {
+            if (!target) return false;
+            const t = target.toLowerCase();
+            const tNoZero = String(Number(target));
+            const opt = Array.from(sel.options).find((o) => {
+              const ov = o.value.trim().toLowerCase();
+              const ot = o.textContent.trim().toLowerCase();
+              return ov === t || ot === t || ov === tNoZero || ot === tNoZero;
+            });
+            if (opt) {
+              sel.value = opt.value;
+              triggerEvents(sel);
+              filled++;
+              return true;
+            }
+            return false;
+          };
+
+          if (yyyy && (/year|yyyy/.test(hint) || firstOpt === "yyyy")) {
+            if (selectMatch(yyyy)) { await pause(250); continue; }
+          }
+          if (mm && (/month|mm/.test(hint) || firstOpt === "mm")) {
+            if (selectMatch(mm)) { await pause(250); continue; }
+          }
+          if (dd && (/day|dd/.test(hint) || firstOpt === "dd")) {
+            if (selectMatch(dd)) { await pause(250); continue; }
+          }
+
+          for (const m of matchers) {
+            if (vals[m.key] && m.test(sel, hint)) {
+              if (selectMatch(vals[m.key].trim())) break;
+            }
+          }
+        }
+
+        // Generic support for custom/ARIA dropdowns (e.g. YYYY / MM / DD)
+        const [yyyy, mm, dd] = (vals.birthDate || "").split("-");
+        const customTargets = [
+          { label: "yyyy", value: yyyy },
+          { label: "mm", value: mm },
+          { label: "dd", value: dd }
+        ];
+
+        for (const item of customTargets) {
+          if (!item.value) continue;
+          const trigger = Array.from(
+            document.querySelectorAll('[role="combobox"], [aria-haspopup="listbox"], button')
+          ).find((el) => el.textContent.trim().toLowerCase() === item.label);
+          if (!trigger) continue;
+
+          trigger.click();
+          await new Promise((r) => setTimeout(r, 120));
+
+          const t = item.value.toLowerCase();
+          const tNoZero = String(Number(item.value));
+          const opt = Array.from(document.querySelectorAll('[role="option"], [role="listbox"] li, [role="listbox"] button')).find(
+            (o) => {
+              const txt = o.textContent.trim().toLowerCase();
+              return txt === t || txt === tNoZero;
+            }
+          );
+          if (opt) {
+            opt.click();
+            filled++;
+            await new Promise((r) => setTimeout(r, 60));
+          }
+        }
+
+        const visible = (el) => !!el.getClientRects().length && getComputedStyle(el).visibility !== "hidden";
+        const classify = (message) => {
+          const text = message.toLowerCase().replace(/\s+/g, " ").trim();
+          if (/not (?:a )?duplicate|no duplicates? (?:found|exists?)/.test(text)) return "available";
+          if (/not available|unavailable|already (?:in use|used|exists|registered|taken)|duplicate (?:id|email|e-mail|user)|(?:id|email|e-mail|user\w*) (?:is )?(?:a duplicate|duplicated|taken)|중복된|이미.*(?:사용|등록)/.test(text)) return "duplicate";
+          if (/not (?:a )?duplicate|no duplicates? (?:found|exists?)|available|can (?:be )?use[d]?|사용 가능/.test(text)) return "available";
+          if (/invalid|incorrect|error|failed|try again|network|올바르지|오류/.test(text)) return "error";
+          return "unknown";
+        };
+        const findButton = (input) => {
+          const buttons = Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"], [role="button"], a'))
+            .filter((el) => visible(el) && /check\s*(?:for\s*)?duplicates?|중복\s*확인/i.test(el.textContent || el.value || ""));
+          // Bind only inside a container with exactly one ID/email field.
+          for (let parent = input.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+            const fieldsHere = Object.values(matchedFields).filter((el) => parent.contains(el));
+            const candidates = buttons.filter((el) => parent.contains(el));
+            if (fieldsHere.length === 1 && candidates.length === 1) return candidates[0];
+            if (fieldsHere.length > 1) break;
+          }
+          // Common forms put both columns directly in one container.
+          const rect = input.getBoundingClientRect();
+          const sameRow = buttons.filter((button) => {
+            const b = button.getBoundingClientRect();
+            return b.left >= rect.right - 5 && Math.abs((b.top + b.bottom - rect.top - rect.bottom) / 2) < Math.min(rect.height, b.height) / 2;
+          });
+          return sameRow.length === 1 ? sameRow[0] : null;
+        };
+        const checkOnce = async (input, button) => {
+          const checkedValue = input.value;
+          const baseline = new WeakMap();
+          for (const el of document.querySelectorAll('*')) baseline.set(el, (el.textContent || '').trim());
+          return new Promise((resolve) => {
+            let finished = false;
+            const originalAlert = window.alert;
+            let timer;
+            let confirmTimer;
+            let changedValueTimer;
+            const finish = (result) => {
+              if (finished) return;
+              finished = true;
+              observer.disconnect();
+              clearTimeout(timer);
+              clearTimeout(confirmTimer);
+              clearTimeout(changedValueTimer);
+              if (window.alert === captureAlert) window.alert = originalAlert;
+              resolve(result);
+            };
+            const captureAlert = function (message) {
+              if (input.value !== checkedValue || input.isConnected === false) { finish('field changed'); return; }
+              const result = classify(String(message));
+              if (result !== "unknown") finish(result);
+              else { finish("unknown"); originalAlert.call(window, message); }
+            };
+            const related = (el) => {
+              const refs = `${input.getAttribute("aria-describedby") || ""} ${input.getAttribute("aria-errormessage") || ""}`.split(/\s+/);
+              if (el.id && refs.includes(el.id)) return true;
+              if (el.matches('[role="alert"], [role="status"], [aria-live], [role="dialog"]')) return true;
+              for (let parent = input.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+                const peers = Object.values(matchedFields).filter(field => parent.contains(field));
+                if (peers.length > 1) break;
+                if (parent.contains(el) && !el.contains(input)) return true;
+              }
+              return false;
+            };
+            const observer = new MutationObserver((records) => {
+              const candidates = new Set();
+              for (const record of records) {
+                const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+                if (target) candidates.add(target);
+                for (const node of record.addedNodes) {
+                  const el = node.nodeType === 1 ? node : node.parentElement;
+                  if (el) candidates.add(el);
+                }
+              }
+              for (const el of candidates) {
+                if (!visible(el)) continue;
+                const response = el.closest('[role="alert"], [role="status"], [aria-live], [role="dialog"]') || el;
+                if (!related(response)) continue;
+                const message = (response.textContent || '').trim();
+                if (baseline.get(response) === message) continue;
+                const result = classify(message);
+                if (result !== 'unknown') {
+                  clearTimeout(confirmTimer);
+                  confirmTimer = setTimeout(() => {
+                    if (input.value !== checkedValue || input.isConnected === false) finish('field changed');
+                    else if ((response.textContent || '').trim() === message && visible(response)) finish(result);
+                  }, 300);
+                  break;
+                }
+              }
+            });
+            observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden", "aria-hidden"] });
+            window.alert = captureAlert;
+            timer = setTimeout(() => finish('timeout'), responseTimeoutMs);
+            const watchValue = () => {
+              if (finished) return;
+              if (input.value !== checkedValue || input.isConnected === false) { finish('field changed'); return; }
+              changedValueTimer = setTimeout(watchValue, 100);
+            };
+            watchValue();
+            try { button.click(); } catch (_) { finish("error"); }
+          });
+        };
+        if (vals.username && !matchedFields.username) throw new Error('Step 2/5: ID field was not identified; stopped before checking email.');
+        if (vals.email && !matchedFields.email) throw new Error('Step 2/5: Email field was not identified.');
+        if (matchedFields.username && matchedFields.username === matchedFields.email) throw new Error('Step 2/5: ID and email matched the same field.');
+        const messages = [];
+        const statuses = {};
+        const approvedValues = {};
+        for (const key of ["username", "email"]) {
+          const input = matchedFields[key];
+          if (!input) continue;
+          let expected = vals[key];
+          setNativeValue(input, expected);
+          triggerEvents(input);
+          filled++;
+          const waitForStableValue = async () => {
+            let stableSince = Date.now();
+            const deadline = Date.now() + 10000;
+            while (Date.now() < deadline) {
+              if (input.isConnected === false || input.value !== expected) throw new Error('Step 2/5: ' + key + ' field changed while waiting.');
+              const pending = input.getAttribute('aria-busy') === 'true';
+              if (pending) stableSince = Date.now();
+              if (!pending && Date.now() - stableSince >= settleMs) return;
+              await pause(100);
+            }
+            throw new Error('Step 2/5: ' + key + ' did not become stable.');
+          };
+          const label = key === "username" ? "ID" : "Email";
+          let result;
+          let attempts = 0;
+          for (; attempts < 5; attempts++) {
+            await waitForStableValue();
+            let button;
+            const readyDeadline = Date.now() + 10000;
+            while (Date.now() < readyDeadline) {
+              button = findButton(input);
+              if (button && !button.disabled && button.getAttribute('aria-disabled') !== 'true' && button.getAttribute('aria-busy') !== 'true') break;
+              await pause(100);
+            }
+            if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true' || button.getAttribute('aria-busy') === 'true') { result = 'button not ready'; break; }
+            if (input.value !== expected) { result = 'field changed'; break; }
+            const checkStarted = Date.now();
+            result = await checkOnce(input, button);
+            checkHistory.push({ field: key, attempt: attempts + 1, result, durationMs: Date.now() - checkStarted });
+            if (result !== "duplicate" || key === "email" || attempts === 4) break;
+            const suffix = String(Math.floor(100000 + Math.random() * 900000));
+            const limit = input.maxLength > 0 ? input.maxLength : 30;
+            if (limit < 7) { result = "ID length needs manual adjustment"; break; }
+            const base = (vals.username || "user").replace(/\d+$/, "") || "user";
+            expected = base.slice(0, limit - suffix.length) + suffix;
+            setNativeValue(input, expected);
+            triggerEvents(input);
+
+          }
+          statuses[key] = result;
+          if (result === 'available') approvedValues[key] = input.value;
+          if (result === "available") messages.push(`${label} available`);
+          else if (key === "email" && result === "duplicate") messages.push("Email already used; enter another email");
+          else if (result === "duplicate") messages.push("ID still duplicate after 5 checks");
+          else messages.push(`${label}: ${result}; check manually`);
+          if (result !== "available") break;
+        }
+        const profileWarnings = [];
+        if (vals.birthDate) {
+          for (const [id, expected] of [['birthYear', yyyy], ['birthMonth', mm], ['birthDay', dd]]) {
+            const matches = control => {
+              if (!control) return true;
+              const chosen = control.options?.[control.selectedIndex];
+              // Custom controls can encode values independently of the displayed date.
+              if (chosen && /^\d+$/.test(chosen.textContent.trim())) return Number(chosen.textContent.trim()) === Number(expected);
+              return !!control.value && Number(control.value) === Number(expected);
+            };
+            for (let attempt = 0; attempt < 4; attempt++) {
+              const control = document.getElementById?.(id);
+              if (!control || matches(control)) break;
+              const options = Array.from(control.options || []);
+              const option = options.find(o => o.value && /^\d+$/.test(o.textContent.trim()) && Number(o.textContent.trim()) === Number(expected)) || options.find(o => o.value && Number(o.value) === Number(expected));
+              if (!option || control.disabled) break;
+              const setter = typeof HTMLSelectElement !== 'undefined' ? Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set : null;
+              if (setter) setter.call(control, option.value); else control.value = option.value;
+              triggerEvents(control);
+              await pause(300);
+            }
+            if (!matches(document.getElementById?.(id))) profileWarnings.push(id + ' needs manual selection');
+          }
+        }
+        if (profileWarnings.length) messages.push('Profile incomplete: ' + profileWarnings.join(', '));
+        for (const [key, checkedValue] of Object.entries(approvedValues)) {
+          if (matchedFields[key].value !== checkedValue || matchedFields[key].isConnected === false) throw new Error('Step 2/5: Previously checked ' + key + ' changed. Its availability must be checked again.');
+        }
+        return { message: `Filled ${filled} field(s). ${messages.join(". ")}`, username: matchedFields.username?.value, email: matchedFields.email?.value, profileWarnings, checkHistory, usernameStatus: statuses.username, emailStatus: statuses.email, fieldMatches: Object.fromEntries(Object.entries(matchedFields).map(([role, el]) => [role, {id:el.id,name:el.name,type:el.type}])) };
+      } catch (error) { return { __qffError: { message: error.message, stack: error.stack } }; } finally { window.__quickFormFillerRunning = false; }
+}

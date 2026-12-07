@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Quick Form Filler</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 304px; padding: 24px; font: 14px/1.5 system-ui, sans-serif; color: #202124; background: #fff; }
+  h1 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
+  p { margin: 0 0 20px; color: #555b65; }
+  button { width: 100%; min-height: 44px; padding: 10px 16px; border: 0; border-radius: 6px; background: #1959c4; color: white; font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { background: #12469f; }
+  button:focus-visible { outline: 2px solid #1959c4; outline-offset: 3px; }
+  button:disabled { background: #e8edf5; color: #505967; cursor: wait; }
+  #status { margin: 16px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+  details { margin-top: 16px; font-size: 12px; color: #555b65; }
+  summary { cursor: pointer; padding: 6px 0; }
+  #copyDebug { margin-top: 8px; min-height: 36px; background: #edf1f7; color: #202124; font-size: 12px; }
+  #debugOutput { margin: 8px 0 0; max-height: 200px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.5 monospace; }
+  ::selection { background: #dce8ff; color: #12396c; }
+</style></head><body>
+<h1>Quick Form Filler</h1><p>Fill, check, and verify automatically.</p>
+<button id="start" type="button">Start</button>
+<p id="status" role="status" aria-live="polite">Ready on your form tab.</p>
+<details><summary>Debug report</summary><button id="copyDebug" type="button">Copy debug report</button><pre id="debugOutput" tabindex="0" aria-label="Debug report text"></pre></details>
+<script src="popup.js"></script></body></html>

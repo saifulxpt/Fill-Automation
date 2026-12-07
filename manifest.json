@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Quick Form Filler",
+  "version": "1.6.9",
+  "description": "Fills forms with fresh 1sec.email addresses and checks ID/email duplicates with bounded retries.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "webNavigation",
+    "debugger"
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "host_permissions": [
+    "https://1sec.email/*",
+    "https://www.google.com/recaptcha/*",
+    "https://www.recaptcha.net/recaptcha/*"
+  ]
+}
