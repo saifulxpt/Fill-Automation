@@ -2,22 +2,71 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Quick Form Filler</title>
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; width: 304px; padding: 24px; font: 14px/1.5 system-ui, sans-serif; color: #202124; background: #fff; }
-  h1 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
-  p { margin: 0 0 20px; color: #555b65; }
-  button { width: 100%; min-height: 44px; padding: 10px 16px; border: 0; border-radius: 6px; background: #1959c4; color: white; font: inherit; font-weight: 600; cursor: pointer; }
-  button:hover { background: #12469f; }
-  button:focus-visible { outline: 2px solid #1959c4; outline-offset: 3px; }
-  button:disabled { background: #e8edf5; color: #505967; cursor: wait; }
-  #status { margin: 16px 0 0; font-size: 12px; overflow-wrap: anywhere; }
-  details { margin-top: 16px; font-size: 12px; color: #555b65; }
-  summary { cursor: pointer; padding: 6px 0; }
-  #copyDebug { margin-top: 8px; min-height: 36px; background: #edf1f7; color: #202124; font-size: 12px; }
-  #debugOutput { margin: 8px 0 0; max-height: 200px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.5 monospace; }
-  ::selection { background: #dce8ff; color: #12396c; }
+  body { margin: 0; width: 324px; padding: 18px; font: 13px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; color: #1e293b; background: #f8fafc; }
+  .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05); }
+  .header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  h1 { margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; letter-spacing: -0.01em; }
+  .sub { margin: 0 0 14px; font-size: 12px; color: #64748b; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #f1f5f9; color: #475569; }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .pill[data-tone="working"] { background: #dbeafe; color: #1d4ed8; }
+  .pill[data-tone="queued"] { background: #fef3c7; color: #b45309; }
+  .pill[data-tone="done"] { background: #dcfce7; color: #15803d; }
+  .pill[data-tone="error"] { background: #fee2e2; color: #b91c1c; }
+  .progress-wrap { margin-bottom: 14px; }
+  .progress-track { height: 6px; border-radius: 999px; background: #e2e8f0; overflow: hidden; margin-bottom: 8px; }
+  .progress-fill { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, #2563eb, #3b82f6); transition: width 0.25s ease; }
+  .progress-fill[data-tone="done"] { background: linear-gradient(90deg, #16a34a, #22c55e); }
+  .progress-fill[data-tone="error"] { background: linear-gradient(90deg, #dc2626, #ef4444); }
+  .progress-fill[data-tone="queued"] { background: linear-gradient(90deg, #d97706, #f59e0b); }
+  .steps { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; text-align: center; font-size: 10px; font-weight: 600; color: #94a3b8; }
+  .steps span { padding: 3px 2px; border-radius: 5px; background: #f1f5f9; }
+  .steps span[data-state="active"] { background: #dbeafe; color: #1d4ed8; }
+  .steps span[data-state="done"] { background: #dcfce7; color: #15803d; }
+  .email-badge { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; padding: 6px 10px; border-radius: 8px; background: #f1f5f9; border: 1px solid #e2e8f0; font: 11px/1.3 ui-monospace, SFMono-Regular, Consolas, monospace; color: #334155; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .email-badge[hidden] { display: none; }
+  button { width: 100%; min-height: 42px; padding: 9px 14px; border: 0; border-radius: 8px; background: #1d4ed8; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer; transition: background 0.15s ease, transform 0.05s ease; }
+  button:hover:not(:disabled) { background: #1e40af; }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+  button:disabled { background: #e2e8f0; color: #64748b; cursor: wait; }
+  #restart { margin-top: 8px; min-height: 34px; background: #fff7ed; color: #c2410c; border: 1px solid #fdba74; font-size: 12px; }
+  #restart:hover { background: #ffedd5; }
+  #restart[hidden] { display: none; }
+  #status { margin: 12px 0 0; padding: 9px 11px; border-radius: 8px; background: #f8fafc; border-left: 3px solid #cbd5e1; font-size: 12px; color: #334155; overflow-wrap: anywhere; }
+  #status[data-tone="working"] { background: #eff6ff; border-left-color: #2563eb; color: #1e3a8a; }
+  #status[data-tone="queued"] { background: #fffbeb; border-left-color: #f59e0b; color: #92400e; }
+  #status[data-tone="done"] { background: #f0fdf4; border-left-color: #16a34a; color: #166534; }
+  #status[data-tone="error"] { background: #fef2f2; border-left-color: #dc2626; color: #991b1b; }
+  details { margin-top: 12px; font-size: 12px; color: #64748b; }
+  summary { cursor: pointer; padding: 4px 0; font-weight: 500; user-select: none; }
+  #copyDebug { margin-top: 6px; min-height: 34px; background: #f1f5f9; color: #1e293b; border: 1px solid #cbd5e1; font-size: 12px; }
+  #copyDebug:hover { background: #e2e8f0; }
+  #debugOutput { margin: 8px 0 0; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px; border-radius: 6px; background: #0f172a; color: #e2e8f0; font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
+  #debugOutput:empty { display: none; }
+  ::selection { background: #bfdbfe; color: #1e3a8a; }
 </style></head><body>
-<h1>Quick Form Filler</h1><p>Fill, check, and verify automatically.</p>
-<button id="start" type="button">Start</button>
-<p id="status" role="status" aria-live="polite">Ready on your form tab.</p>
-<details><summary>Debug report</summary><button id="copyDebug" type="button">Copy debug report</button><pre id="debugOutput" tabindex="0" aria-label="Debug report text"></pre></details>
+<div class="card">
+  <div class="header">
+    <h1>Quick Form Filler</h1>
+    <span id="badge" class="pill" data-tone="ready">Ready</span>
+  </div>
+  <p class="sub">Auto-fill, verify email, CAPTCHA &amp; sign in.</p>
+  <div class="progress-wrap" aria-label="Workflow progress">
+    <div class="progress-track"><div id="progressFill" class="progress-fill" data-tone="ready"></div></div>
+    <div id="steps" class="steps">
+      <span data-step="0">Prep</span>
+      <span data-step="1">Mail</span>
+      <span data-step="2">Fill</span>
+      <span data-step="3">OTP</span>
+      <span data-step="4">CAPTCHA</span>
+      <span data-step="5">Sign in</span>
+    </div>
+  </div>
+  <div id="emailBadge" class="email-badge" hidden></div>
+  <button id="start" type="button">Start</button>
+  <button id="restart" type="button" hidden>Force Restart</button>
+  <p id="status" role="status" aria-live="polite" data-tone="ready">Ready on your form tab.</p>
+  <details><summary>Debug report</summary><button id="copyDebug" type="button">Copy debug report</button><pre id="debugOutput" tabindex="0" aria-label="Debug report text"></pre></details>
+</div>
 <script src="popup.js"></script></body></html>

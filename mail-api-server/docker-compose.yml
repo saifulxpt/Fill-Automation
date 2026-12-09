@@ -1,0 +1,13 @@
+services:
+  qff-mail-api:
+    build: .
+    container_name: qff-mail-api
+    restart: unless-stopped
+    ports:
+      - "3825:3825"
+    environment:
+      PORT: "3825"
+      MAIL_DOMAIN: "saifulinfo.com"
+      API_KEY: "${QFF_MAIL_API_KEY:-change-me-strong-key}"
+      TTL_MINUTES: "30"
+    mem_limit: 128m

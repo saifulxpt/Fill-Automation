@@ -1,18 +1,28 @@
 async function fillForm(vals, timing = {}) {
-  const responseTimeoutMs = timing.responseTimeoutMs || 25000;
+  const responseTimeoutMs = timing.responseTimeoutMs || 45000;
   const settleMs = timing.settleMs || 400;
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   const dismissPromoModal = async () => {
     if (typeof document === 'undefined') return;
     const modals = Array.from(document.querySelectorAll?.('[role="dialog"], [aria-modal="true"], div') || [])
-      .filter((el) => el.offsetParent !== null && /membership\s*benefits/i.test(el.textContent || '') && /continue\s*to\s*sign\s*up|do\s*not\s*show\s*again/i.test(el.textContent || ''));
+      .filter((el) => el.offsetParent !== null && (
+        (/membership\s*benefits/i.test(el.textContent || '') && /continue\s*to\s*sign\s*up|do\s*not\s*show\s*again/i.test(el.textContent || '')) ||
+        (/consent\s*to\s*use\s*cookies|provide\s*the\s*best\s*experience/i.test(el.textContent || '') && /full\s*agreement|cookie\s*settings/i.test(el.textContent || ''))
+      ));
     const modal = modals.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length)[0];
     if (!modal) return;
+    const isBenefitsModal = /membership\s*benefits/i.test(modal.textContent || '');
     const btns = Array.from(modal.querySelectorAll?.('button, [role="button"], a') || []).filter((el) => el.offsetParent !== null);
-    const closeBtn = btns.find((el) => /close|닫기/i.test((el.getAttribute?.('aria-label') || '') + ' ' + (el.className || '') + ' ' + (el.textContent || '')))
-      || btns.find((el) => /^[×✕x]?$/i.test((el.textContent || '').trim()) && !/continue|do\s*not\s*show/i.test(el.getAttribute?.('aria-label') || ''))
-      || btns.find((el) => /continue\s*to\s*sign\s*up/i.test((el.textContent || '').trim()));
-    if (closeBtn) { closeBtn.click(); await pause(250); }
+    const continueEl = btns.find((el) => /^continue\s*to\s*sign\s*up$/i.test((el.textContent || '').trim()))
+      || Array.from(modal.querySelectorAll?.('button, [role="button"], a, div, span, p') || []).filter((el) => el.offsetParent !== null).find((el) => /^continue\s*to\s*sign\s*up$/i.test((el.textContent || '').trim()));
+    // Never click the close cross (×) on Membership Benefits — LOTTE redirects back to the homepage on ×.
+    const actionBtn = btns.find((el) => /^full\s*agreement$/i.test((el.textContent || '').trim()))
+      || continueEl
+      || (isBenefitsModal ? null : (
+        btns.find((el) => /close|닫기/i.test((el.getAttribute?.('aria-label') || '') + ' ' + (el.className || '') + ' ' + (el.textContent || '')))
+        || btns.find((el) => /^[×✕x]?$/i.test((el.textContent || '').trim()) && !/continue|do\s*not\s*show/i.test(el.getAttribute?.('aria-label') || ''))
+      ));
+    if (actionBtn) { actionBtn.click(); await pause(250); }
   };
   if (typeof document !== 'undefined') {
     await dismissPromoModal();
@@ -248,22 +258,27 @@ async function fillForm(vals, timing = {}) {
           return "unknown";
         };
         const findButton = (input) => {
-          const buttons = Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"], [role="button"], a'))
-            .filter((el) => visible(el) && /check\s*(?:for\s*)?duplicates?|중복\s*확인/i.test(el.textContent || el.value || ""));
-          // Bind only inside a container with exactly one ID/email field.
-          for (let parent = input.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-            const fieldsHere = Object.values(matchedFields).filter((el) => parent.contains(el));
-            const candidates = buttons.filter((el) => parent.contains(el));
-            if (fieldsHere.length === 1 && candidates.length === 1) return candidates[0];
-            if (fieldsHere.length > 1) break;
-          }
-          // Common forms put both columns directly in one container.
-          const rect = input.getBoundingClientRect();
-          const sameRow = buttons.filter((button) => {
-            const b = button.getBoundingClientRect();
-            return b.left >= rect.right - 5 && Math.abs((b.top + b.bottom - rect.top - rect.bottom) / 2) < Math.min(rect.height, b.height) / 2;
-          });
-          return sameRow.length === 1 ? sameRow[0] : null;
+          const allButtons = Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"], [role="button"], a'))
+            .filter((el) => visible(el));
+          const matchInScope = (pattern) => {
+            const buttons = allButtons.filter((el) => pattern.test(el.textContent || el.value || ""));
+            // Bind only inside a container with exactly one ID/email field.
+            for (let parent = input.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+              const fieldsHere = Object.values(matchedFields).filter((el) => parent.contains(el));
+              const candidates = buttons.filter((el) => parent.contains(el));
+              if (fieldsHere.length === 1 && candidates.length === 1) return candidates[0];
+              if (fieldsHere.length > 1) break;
+            }
+            // Common forms put both columns directly in one container.
+            const rect = input.getBoundingClientRect();
+            const sameRow = buttons.filter((button) => {
+              const b = button.getBoundingClientRect();
+              return b.left >= rect.right - 5 && Math.abs((b.top + b.bottom - rect.top - rect.bottom) / 2) < Math.min(rect.height, b.height) / 2;
+            });
+            return sameRow.length === 1 ? sameRow[0] : null;
+          };
+          return matchInScope(/check\s*(?:for\s*)?duplicates?|중복\s*확인/i)
+            || (timing.allowResend ? matchInScope(/resend|send\s*(?:verification|code)|재전송/i) : null);
         };
         const checkOnce = async (input, button) => {
           const checkedValue = input.value;
@@ -356,7 +371,7 @@ async function fillForm(vals, timing = {}) {
           filled++;
           const waitForStableValue = async () => {
             let stableSince = Date.now();
-            const deadline = Date.now() + 10000;
+            const deadline = Date.now() + 20000;
             while (Date.now() < deadline) {
               if (input.isConnected === false || input.value !== expected) throw new Error('Step 2/5: ' + key + ' field changed while waiting.');
               const pending = input.getAttribute('aria-busy') === 'true';
@@ -372,7 +387,7 @@ async function fillForm(vals, timing = {}) {
           for (; attempts < 5; attempts++) {
             await waitForStableValue();
             let button;
-            const readyDeadline = Date.now() + 10000;
+            const readyDeadline = Date.now() + 20000;
             while (Date.now() < readyDeadline) {
               button = findButton(input);
               if (button && !button.disabled && button.getAttribute('aria-disabled') !== 'true' && button.getAttribute('aria-busy') !== 'true') break;

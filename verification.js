@@ -9,7 +9,7 @@ function extractVerificationCode(messages, ignoredIds = []) {
       .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
       .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
       .replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').replace(/\s+/g, ' ');
-    for (const match of text.matchAll(/(?:verification\s*(?:number|code)|security\s*code|confirmation\s*code|one[- ]time\s*(?:password|code)|OTP|인증\s*(?:번호|코드))\D{0,70}\b(\d{4,8})\b/gi)) {
+    for (const match of text.matchAll(/(?:verification\s*(?:number|code)|authentication\s*(?:number|code)|security\s*code|confirmation\s*code|one[- ]time\s*(?:password|code)|OTP|인증\s*(?:번호|코드))\D{0,70}\b(\d{4,8})\b/gi)) {
       codes.add(match[1]);
     }
     // Some templates put the code before its description.
@@ -22,6 +22,7 @@ function extractVerificationCode(messages, ignoredIds = []) {
 // Runs on the form page. An omitted code inspects the existing form for resume mode.
 async function applyVerificationCode(code, expectedEmail, mode) {
   try {
+  if (typeof window !== 'undefined') window.__qffLiveTab = true;
   const fieldRole = (el) => {
     const linked = el.id ? document.querySelector('label[for="' + CSS.escape(el.id) + '"]') : null;
     const label = (linked?.textContent || el.closest?.('label')?.textContent || '').replace(/[*:]/g,'').trim().toLowerCase();
@@ -54,7 +55,7 @@ async function applyVerificationCode(code, expectedEmail, mode) {
   let input = codeFields[0];
   // Inspection is allowed while the mail-send request still has the field disabled.
   if (!code && mode !== 'focus') return { email, codeFieldReady: !input.disabled && !input.readOnly };
-  const readyDeadline = Date.now() + 20000;
+  const readyDeadline = Date.now() + 45000;
   while (input.disabled || input.readOnly) {
     if (Date.now() >= readyDeadline) throw new Error('Step 4/5: Code field is still disabled after waiting for email sending to finish. Press Start after it becomes ready.');
     await new Promise(resolve => setTimeout(resolve, 200));
@@ -141,7 +142,7 @@ async function applyVerificationCode(code, expectedEmail, mode) {
     });
     observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'disabled', 'readonly'] });
     window.alert = captureAlert;
-    timer = setTimeout(() => finish('unknown'), 10000);
+    timer = setTimeout(() => finish('unknown'), 25000);
     // Block a default form submission; this step is only email verification.
     const preventSubmit = (event) => event.preventDefault();
     const form = input.form;

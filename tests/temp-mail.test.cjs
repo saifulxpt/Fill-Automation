@@ -14,6 +14,50 @@ test('reads only the address display and waits for New Address to change it', as
   assert.equal(await context.generateTempMail(), 'fresh@1sec.email');
   assert.equal(clicks, 1);
 });
+test('supports localized 1sec.email New Address button (e.g. Spanish Nueva dirección)', async () => {
+  const address = { textContent: 'old@1sec.email', getClientRects: () => [1] };
+  let clicks = 0;
+  const button = { textContent: '+ Nueva dirección', getAttribute: () => null, getClientRects: () => [1], click: () => { clicks++; address.textContent = 'spanish-fresh@1sec.email'; } };
+  const context = { Date, setTimeout, getComputedStyle: () => ({ visibility: 'visible' }), document: { querySelectorAll: (selector) => selector === 'button' ? [button] : [address] } };
+  vm.runInNewContext(source('temp-mail.js'), context);
+  assert.equal(await context.generateTempMail(), 'spanish-fresh@1sec.email');
+  assert.equal(clicks, 1);
+});
+test('falls back to existing empty mailbox if New Address is rate-limited', async () => {
+  let now = 1000;
+  const address = { textContent: 'unused@1sec.email', getClientRects: () => [1] };
+  const button = { textContent: 'New Address', getAttribute: () => null, getClientRects: () => [1], click: () => {} };
+  const inbox = { querySelectorAll: () => [] };
+  const context = {
+    Date: { now: () => (now += 3000) },
+    setTimeout: (fn) => fn(),
+    getComputedStyle: () => ({ visibility: 'visible' }),
+    document: {
+      querySelector: () => inbox,
+      querySelectorAll: (selector) => selector === 'button' ? [button] : [address]
+    }
+  };
+  vm.runInNewContext(source('temp-mail.js'), context);
+  assert.equal(await context.generateTempMail(), 'unused@1sec.email');
+});
+test('brand-new empty 1sec.email tab returns its fresh address immediately without waiting', async () => {
+  let clicks = 0;
+  const address = { textContent: 'instant@1sec.email', getClientRects: () => [1] };
+  const button = { textContent: 'New Address', getAttribute: () => null, getClientRects: () => [1], click: () => { clicks++; } };
+  const inbox = { querySelectorAll: () => [] };
+  const context = {
+    Date,
+    setTimeout,
+    getComputedStyle: () => ({ visibility: 'visible' }),
+    document: {
+      querySelector: () => inbox,
+      querySelectorAll: (selector) => selector === 'button' ? [button] : [address]
+    }
+  };
+  vm.runInNewContext(source('temp-mail.js'), context);
+  assert.equal(await context.generateTempMail(true), 'instant@1sec.email');
+  assert.equal(clicks, 0);
+});
 
 function background(replies, failMail = false) {
   const fills = [];

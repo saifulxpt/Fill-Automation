@@ -33,31 +33,53 @@ async function clickSignUpComplete(tabId) {
 }
 
 async function tryRobotCheckbox(tabId) {
+  if (typeof advancePreFormStep === 'function') {
+    await (typeof executeLoggedScript === 'function' ? executeLoggedScript : chrome.scripting.executeScript)({ target: { tabId }, world: 'MAIN', func: advancePreFormStep }).catch(() => {});
+  }
   const [open] = await (typeof executeLoggedScript === 'function' ? executeLoggedScript : chrome.scripting.executeScript)({ target: { tabId }, func: locateBusterFrame });
   let message = '';
   if (!open?.result) {
-    message = await tryWidgetMouseClick(tabId, 'robot');
-    if (message === 'CAPTCHA checkbox is already checked.') return clickSignUpComplete(tabId);
-    if (!/Sent one browser mouse click|already checked|already clicked/.test(message)) return message;
+    for (let robotTry = 0; robotTry < 8; robotTry++) {
+      message = await tryWidgetMouseClick(tabId, 'robot');
+      if (message === 'CAPTCHA checkbox is already checked.') return clickSignUpComplete(tabId);
+      if (/Sent one browser mouse click|already checked|already clicked/.test(message)) break;
+      if (!/No visible, ready|already running|obscured or off screen|CAPTCHA changed/i.test(message) || robotTry === 7) return message;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
   }
   let busterNote = '';
-  for (let attempt = 0; attempt < 30; attempt++) {
-    if (!busterNote) {
-      const [challenge] = await (typeof executeLoggedScript === 'function' ? executeLoggedScript : chrome.scripting.executeScript)({ target: { tabId }, func: locateBusterFrame });
-      if (challenge?.result) {
-        const note = await tryBusterClick(tabId);
-        if (note.startsWith('Sent one browser mouse click to Buster')) {
-          busterNote = note;
-        } else if (!note.startsWith('No visible, ready') || attempt === 29) {
-          return [message, note].filter(Boolean).join(' ');
+  let transientBusterRetries = 0;
+  let retriedRobotClick = false;
+  for (let attempt = 0; attempt < 90; attempt++) {
+    try {
+      if (!busterNote) {
+        const [challenge] = await (typeof executeLoggedScript === 'function' ? executeLoggedScript : chrome.scripting.executeScript)({ target: { tabId }, func: locateBusterFrame });
+        if (challenge?.result) {
+          const note = await tryBusterClick(tabId);
+          if (note.startsWith('Sent one browser mouse click to Buster')) {
+            busterNote = note;
+          } else if (/obscured or off screen|CAPTCHA changed|already running/i.test(note) && transientBusterRetries < 4) {
+            transientBusterRetries++;
+          } else if (!note.startsWith('No visible, ready') || attempt === 89) {
+            return [message, note].filter(Boolean).join(' ');
+          }
         }
       }
-    }
-    const frames = await chrome.webNavigation.getAllFrames({ tabId });
-    const anchors = (frames || []).filter((frame) => /^https:\/\/(?:www\.google\.com|www\.recaptcha\.net)\/recaptcha\/(?:api2|enterprise)\/anchor(?:\?|$)/.test(frame.url));
-    if (anchors.length === 1) {
-      const [status] = await (typeof executeLoggedScript === 'function' ? executeLoggedScript : chrome.scripting.executeScript)({ target: { tabId, frameIds: [anchors[0].frameId] }, func: () => document.querySelector('#recaptcha-anchor')?.getAttribute('aria-checked') === 'true' });
-      if (status?.result) return clickSignUpComplete(tabId);
+      const frames = await chrome.webNavigation.getAllFrames({ tabId });
+      const anchors = (frames || []).filter((frame) => /^https:\/\/(?:www\.google\.com|www\.recaptcha\.net)\/recaptcha\/(?:api2|enterprise)\/anchor(?:\?|$)/.test(frame.url));
+      if (anchors.length === 1) {
+        const [status] = await (typeof executeLoggedScript === 'function' ? executeLoggedScript : chrome.scripting.executeScript)({ target: { tabId, frameIds: [anchors[0].frameId] }, func: () => document.querySelector('#recaptcha-anchor')?.getAttribute('aria-checked') === 'true' });
+        if (status?.result) return clickSignUpComplete(tabId);
+        // If after 8s the checkbox is still unchecked and no challenge opened, clear the click flag and retry once.
+        if (!busterNote && !retriedRobotClick && attempt === 16) {
+          retriedRobotClick = true;
+          await (typeof executeLoggedScript === 'function' ? executeLoggedScript : chrome.scripting.executeScript)({ target: { tabId, frameIds: [anchors[0].frameId] }, func: () => { window.__quickFormRobotClicked = false; } });
+          const retryMsg = await tryWidgetMouseClick(tabId, 'robot');
+          if (retryMsg === 'CAPTCHA checkbox is already checked.') return clickSignUpComplete(tabId);
+        }
+      }
+    } catch (_) {
+      // Transient frame navigation / slow network error while CAPTCHA is loading; keep waiting.
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }

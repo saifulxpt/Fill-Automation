@@ -1,6 +1,12 @@
 // Edit these rules instead of adding fields to the popup.
 const WORKFLOW_RULES = Object.freeze({
   useTempMail: true, autoVerify: true, clickRobot: true, randomizeIdentity: true,
+  // Zero-tab Mail API ('mail.tm' or '1sec.email'). With 'mail.tm', no extra browser tab is opened.
+  // If mail.tm ever fails or times out, it automatically falls back to 1sec.email tab mode.
+  mailProvider: 'mail.tm',
+  // Optional self-hosted Proxmox Mail API (currently tested & live at https://mail-api.saifulinfo.com):
+  mailApiUrl: '',
+  mailApiKey: '',
   defaults: {
   "password": "Saiful@sir420"
 }

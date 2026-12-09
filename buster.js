@@ -11,7 +11,7 @@ function locateBusterFrame(kind = 'bframe', scroll = false) {
   });
   if (frames.length !== 1) return null;
   const frame = frames[0];
-  if (scroll) frame.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  if (scroll) frame.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   const rect = frame.getBoundingClientRect();
   if (rect.bottom <= 0 || rect.right <= 0 || rect.top >= innerHeight || rect.left >= innerWidth) return null;
   for (let el = frame; el; el = el.parentElement) {
@@ -58,7 +58,7 @@ async function tryWidgetMouseClick(tabId, kind = 'buster') {
   let point;
   const target = { tabId };
   const inspect = async () => {
-    const [page] = await (typeof executeLoggedScript === 'function' ? executeLoggedScript : chrome.scripting.executeScript)({ target, func: locateBusterFrame, args: [robot ? 'anchor' : 'bframe', robot] });
+    const [page] = await (typeof executeLoggedScript === 'function' ? executeLoggedScript : chrome.scripting.executeScript)({ target, func: locateBusterFrame, args: [robot ? 'anchor' : 'bframe', true] });
     if (!page?.result) return null;
     const frames = await chrome.webNavigation.getAllFrames({ tabId });
     const matches = (frames || []).filter((frame) => frame.url === page.result.url);
@@ -77,15 +77,35 @@ async function tryWidgetMouseClick(tabId, kind = 'buster') {
     if (!point) return `No visible, ready ${label} button found. Check the CAPTCHA manually.`;
     await chrome.debugger.attach(target, '1.3');
     attached = true;
-    // Debugger UI can resize the page: measure again after attaching.
+    // Wait briefly for Chrome's debugger infobar to finish shifting the viewport before re-measuring.
+    if (typeof setTimeout === 'function') await new Promise((resolve) => setTimeout(resolve, 150));
     const fresh = await inspect();
     if (!fresh || fresh.done || fresh.url !== point.url || fresh.frameId !== point.frameId) throw new Error('CAPTCHA changed; click stopped.');
     point = fresh;
     const [hit] = await (typeof executeLoggedScript === 'function' ? executeLoggedScript : chrome.scripting.executeScript)({ target, args: [point.x, point.y, point.url], func: (x, y, url) => {
-      const frame = document.elementFromPoint(x, y);
-      return frame?.tagName === 'IFRAME' && frame.src === url;
+      // On narrow/short windows, scroll the target coordinate into view and re-measure accurately
+      // using the iframe's actual bounding rect (works for both fixed and absolute CAPTCHA popups).
+      let cx = x, cy = y;
+      const targetIframe = Array.from(document.querySelectorAll('iframe')).find((f) => f.src === url);
+      if (targetIframe && (cy < 0 || cy >= innerHeight || cx < 0 || cx >= innerWidth)) {
+        const before = targetIframe.getBoundingClientRect();
+        const dx = cx < 0 || cx >= innerWidth ? cx - innerWidth / 2 : 0;
+        const dy = cy < 0 || cy >= innerHeight ? cy - innerHeight / 2 : 0;
+        window.scrollBy(dx, dy);
+        const after = targetIframe.getBoundingClientRect();
+        cx += (after.left - before.left);
+        cy += (after.top - before.top);
+      }
+      const frame = document.elementFromPoint(cx, cy);
+      const ok = frame?.tagName === 'IFRAME' && frame.src === url;
+      return (cx !== x || cy !== y) ? { ok, x: cx, y: cy } : ok;
     } });
-    if (!hit?.result) throw new Error('Buster is obscured or off screen; click stopped.');
+    const hitVal = hit?.result;
+    const hitOk = typeof hitVal === 'object' ? !!hitVal?.ok : !!hitVal;
+    if (!hitOk) throw new Error('Buster is obscured or off screen; click stopped.');
+    if (typeof hitVal === 'object' && Number.isFinite(hitVal.x) && Number.isFinite(hitVal.y)) {
+      point = { ...point, x: hitVal.x, y: hitVal.y };
+    }
     const [current] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (current?.id !== tabId) throw new Error('Active tab changed; click stopped.');
     // Claim the attempt before mouse input; no repeated solver clicks for this frame.

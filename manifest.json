@@ -8,7 +8,9 @@
     "scripting",
     "storage",
     "webNavigation",
-    "debugger"
+    "debugger",
+    "alarms",
+    "power"
   ],
   "action": {
     "default_popup": "popup.html"
@@ -18,6 +20,8 @@
   },
   "host_permissions": [
     "https://1sec.email/*",
+    "https://api.mail.tm/*",
+    "https://mail-api.saifulinfo.com/*",
     "https://www.google.com/recaptcha/*",
     "https://www.recaptcha.net/recaptcha/*"
   ]

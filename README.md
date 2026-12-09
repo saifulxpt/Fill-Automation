@@ -19,7 +19,7 @@ Keep the registration tab active while browser mouse input runs. The extension d
 
 ## Resume
 
-The same Start button resumes a pending email-code step or continues an already verified form's CAPTCHA step without replacing its mailbox. An already open challenge goes directly to Buster. An interrupted background session restores an enabled Start button. Reopening the popup shows current progress.
+The same Start button resumes a pending email-code step or continues an already verified form's CAPTCHA step without replacing its mailbox. An already open challenge goes directly to Buster. While a run is active, a keepalive heartbeat keeps the MV3 service worker from idling out; if Chrome still evicts it under low memory or slow network conditions, a persistent watchdog alarm, tab activation/load hooks, and popup status checks automatically recover and resume the remaining steps. Reopening the popup shows current progress.
 
 An open challenge, a ready Buster button, and a form already waiting for email verification are detected from the page. If an unfamiliar site uses different markup or wording, the flow stops with a status instead of guessing. Resume email verification requires an open 1sec.email tab showing the matching address.
 
